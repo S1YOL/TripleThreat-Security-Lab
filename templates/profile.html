@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-wide">
+  <h1>User Profile — IDOR Demo</h1>
+  <p class="subtitle">Logged in as <strong>{{ user.username }}</strong></p>
+
+  <div class="profile-layout">
+
+    <!-- ── Left: profile card ─────────────────────────────── -->
+    <div>
+
+      <!-- Attack / defence alert -->
+      {% if mode == 'vulnerable' and not is_own %}
+        <div class="alert alert-danger">
+          ⚠️ You are viewing another user's profile via IDOR.
+          No ownership check was performed.
+        </div>
+      {% endif %}
+
+      <div class="card profile-card">
+        <div class="profile-avatar">{{ target_user.username[0].upper() }}</div>
+        <h2>{{ target_user.username }}
+          {% if is_own %}<span class="own-badge">you</span>{% endif %}
+        </h2>
+        <p class="profile-id">User ID: <strong>{{ target_user.id }}</strong></p>
+        <p class="profile-joined">Joined: {{ target_user.created_at }}</p>
+
+        <!-- ── The IDOR payload: plain-text password exposed ── -->
+        {% if mode == 'vulnerable' %}
+          <div class="danger-field">
+            <div class="danger-label">⚠️ password_plain (exposed!)</div>
+            <div class="danger-value">{{ target_user.password_plain }}</div>
+            <p class="danger-note">
+              In vulnerable mode the DB row is returned in full, including the
+              plain-text password column. In a real app this data would be used
+              for account takeover or credential stuffing attacks.
+            </p>
+          </div>
+        {% else %}
+          <div class="secure-field">
+            <div class="secure-label">🛡️ Password</div>
+            <div class="secure-value">●●●●●●●● (hashed, not displayed)</div>
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- ── Explanation ──────────────────────────────────── -->
+      <div class="hint-box">
+        <h3>🎯 What is IDOR?</h3>
+        {% if mode == 'vulnerable' %}
+          <div class="hint-vuln">
+            <p><strong>Insecure Direct Object Reference</strong> — the server uses
+               a user-controlled value (the URL ID) to look up a database record
+               without checking whether the requester is authorized to see it.</p>
+            <p>Try changing the ID in the URL bar:</p>
+            <div class="payload-row">
+              <code>/profile/1</code>
+              <button class="copy-btn" data-copy="/profile/1">Copy</button>
+            </div>
+            <div class="payload-row">
+              <code>/profile/2</code>
+              <button class="copy-btn" data-copy="/profile/2">Copy</button>
+            </div>
+            <div class="payload-row">
+              <code>/profile/3</code>
+              <button class="copy-btn" data-copy="/profile/3">Copy</button>
+            </div>
+            <p>Each reveals that user's plain-text password.
+               Your own ID is <strong>{{ user.id }}</strong>.</p>
+          </div>
+        {% else %}
+          <div class="hint-secure">
+            <p>In Secure mode the route checks <code>user_id == session["user"]["id"]</code>
+               before fetching anything. Trying <code>/profile/1</code> when you are user 2
+               silently redirects you to your own profile and logs the attempt.</p>
+            <p>Switch to <strong>Vulnerable mode</strong> to see the attack work.</p>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- ── Right: all users sidebar (IDOR target list) ─────── -->
+    <div class="profile-sidebar">
+      <div class="card">
+        <h2>All Users
+          {% if mode == 'vulnerable' %}
+            <span style="font-size:11px;color:var(--vuln-color);font-weight:normal;">
+              (click any to exploit IDOR)
+            </span>
+          {% endif %}
+        </h2>
+        <ul class="user-list">
+          {% for u in all_users %}
+            <li class="user-list-item {% if u.id == target_user.id %}user-active{% endif %}">
+              <a href="/profile/{{ u.id }}" class="user-link">
+                <span class="user-avatar-sm">{{ u.username[0].upper() }}</span>
+                <span>
+                  <strong>{{ u.username }}</strong>
+                  <span class="user-id-label">id={{ u.id }}</span>
+                </span>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+{% endblock %}

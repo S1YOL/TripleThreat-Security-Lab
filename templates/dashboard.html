@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-wide">
+  <div class="dashboard-header">
+    <h1>Security Dashboard</h1>
+    <p class="subtitle">Logged in as <strong>{{ user.username }}</strong></p>
+    <div class="dashboard-actions">
+      <button id="refreshBtn" class="btn btn-sm">↻ Refresh</button>
+      <button id="clearBtn"   class="btn btn-sm btn-danger">Clear Logs</button>
+    </div>
+  </div>
+
+  <!-- ── Stats row ──────────────────────────────────────────── -->
+  <div class="stats-row">
+    {% set total     = logs | length %}
+    {% set attacks   = logs | selectattr('suspicious', 'equalto', 1) | list | length %}
+    {% set successes = logs | selectattr('event_type', 'equalto', 'LOGIN_SUCCESS') | list | length %}
+    {% set blocked   = logs | selectattr('event_type', 'in',
+                         ['LOGIN_BLOCKED','XSS_BLOCKED','IDOR_BLOCKED']) | list | length %}
+
+    <div class="stat-card">
+      <div class="stat-number" id="stat-total">{{ total }}</div>
+      <div class="stat-label">Total Events</div>
+    </div>
+    <div class="stat-card stat-danger">
+      <div class="stat-number" id="stat-attacks">{{ attacks }}</div>
+      <div class="stat-label">Suspicious Events</div>
+    </div>
+    <div class="stat-card stat-success">
+      <div class="stat-number" id="stat-successes">{{ successes }}</div>
+      <div class="stat-label">Successful Logins</div>
+    </div>
+    <div class="stat-card stat-info">
+      <div class="stat-number" id="stat-blocked">{{ blocked }}</div>
+      <div class="stat-label">Attacks Blocked</div>
+    </div>
+  </div>
+
+  <!-- ── Log table ──────────────────────────────────────────── -->
+  <div class="card">
+    <h2>Event Log <span class="live-badge">LIVE</span></h2>
+
+    <table class="log-table" id="logTable">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Event</th>
+          <th>Detail</th>
+          <th>IP</th>
+          <th>Mode</th>
+          <th>Risk</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="logBody">
+        {% for log in logs %}
+          {% set rs = log.get('risk_score', 0) | int %}
+          {% set rl = 'critical' if rs >= 75 else 'high' if rs >= 50 else 'medium' if rs >= 25 else 'low' if rs > 0 else 'none' %}
+          <tr class="{% if log.suspicious %}row-suspicious{% elif log.event_type == 'LOGIN_SUCCESS' %}row-success{% elif log.event_type == 'MODE_CHANGE' %}row-info{% endif %}" data-id="{{ log.id }}">
+            <td class="td-time">{{ log.created_at }}</td>
+            <td><span class="event-badge event-{{ log.event_type | lower | replace('_', '-') }}">{{ log.event_type }}</span></td>
+            <td class="td-detail">{{ log.detail }}</td>
+            <td>{{ log.ip }}</td>
+            <td><span class="mode-tag mode-{{ log.mode }}">{{ log.mode }}</span></td>
+            <td>
+              {% if rs > 0 %}
+                <span class="risk-mini risk-{{ rl }}">{{ rs }}</span>
+              {% else %}
+                <span class="risk-mini risk-none">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if log.suspicious %}
+                <span class="status-badge status-attack">⚠ ATTACK</span>
+              {% elif log.event_type in ['LOGIN_BLOCKED', 'XSS_BLOCKED', 'IDOR_BLOCKED'] %}
+                <span class="status-badge status-blocked">🛡 BLOCKED</span>
+              {% elif log.event_type == 'LOGIN_SUCCESS' %}
+                <span class="status-badge status-ok">✓ OK</span>
+              {% else %}
+                <span class="status-badge status-normal">— normal</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="empty-state">No events logged yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ── Vulnerability reference ───────────────────────────── -->
+  <div class="card">
+    <h2>Vulnerability Reference</h2>
+    <div class="vuln-grid">
+
+      <div class="vuln-card {% if mode == 'vulnerable' %}vuln-active{% else %}vuln-fixed{% endif %}">
+        <h3>SQL Injection</h3>
+        <p><strong>Where:</strong> <code>database.login_vulnerable()</code></p>
+        <p><strong>Attack:</strong> <code>' OR '1'='1' --</code> in username</p>
+        <p><strong>Fix:</strong> Parameterized queries in <code>login_secure()</code></p>
+        <span class="vuln-status">{{ '⚠️ ACTIVE' if mode == 'vulnerable' else '✅ FIXED' }}</span>
+      </div>
+
+      <div class="vuln-card {% if mode == 'vulnerable' %}vuln-active{% else %}vuln-fixed{% endif %}">
+        <h3>Plain-text Passwords</h3>
+        <p><strong>Where:</strong> <code>users.password_plain</code> column</p>
+        <p><strong>Risk:</strong> DB breach exposes all passwords instantly</p>
+        <p><strong>Fix:</strong> bcrypt in <code>login_secure()</code></p>
+        <span class="vuln-status">{{ '⚠️ ACTIVE' if mode == 'vulnerable' else '✅ FIXED' }}</span>
+      </div>
+
+      <div class="vuln-card {% if mode == 'vulnerable' %}vuln-active{% else %}vuln-fixed{% endif %}">
+        <h3>No Rate Limiting</h3>
+        <p><strong>Where:</strong> <code>app.py → is_rate_limited()</code></p>
+        <p><strong>Risk:</strong> Unlimited brute-force attempts</p>
+        <p><strong>Fix:</strong> Lock IP after 5 failures for 60s</p>
+        <span class="vuln-status">{{ '⚠️ ACTIVE' if mode == 'vulnerable' else '✅ FIXED' }}</span>
+      </div>
+
+      <div class="vuln-card {% if mode == 'vulnerable' %}vuln-active{% else %}vuln-fixed{% endif %}">
+        <h3>Stored XSS</h3>
+        <p><strong>Where:</strong> <code>comments.html</code> — <code>| safe</code> filter</p>
+        <p><strong>Attack:</strong> <code>&lt;script&gt;alert(1)&lt;/script&gt;</code></p>
+        <p><strong>Fix:</strong> Remove <code>| safe</code> — Jinja2 auto-escapes</p>
+        <span class="vuln-status">{{ '⚠️ ACTIVE' if mode == 'vulnerable' else '✅ FIXED' }}</span>
+      </div>
+
+      <div class="vuln-card {% if mode == 'vulnerable' %}vuln-active{% else %}vuln-fixed{% endif %}">
+        <h3>IDOR</h3>
+        <p><strong>Where:</strong> <code>app.py → profile()</code></p>
+        <p><strong>Attack:</strong> Change ID in <code>/profile/1</code>, <code>/profile/2</code></p>
+        <p><strong>Fix:</strong> Authorization check: <code>user_id == my_id</code></p>
+        <span class="vuln-status">{{ '⚠️ ACTIVE' if mode == 'vulnerable' else '✅ FIXED' }}</span>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Dashboard live refresh ──────────────────────────────────────────
+// Polls /api/logs every 5 seconds and patches the DOM in place.
+// No full page reload — stats and table update without any flash.
+
+const REFRESH_INTERVAL = 5000;
+const BLOCKED_TYPES = new Set(['LOGIN_BLOCKED', 'XSS_BLOCKED', 'IDOR_BLOCKED']);
+
+// Track the highest log ID we've rendered so we can mark new rows
+let lastSeenId = Math.max(
+  0,
+  ...Array.from(document.querySelectorAll('#logBody tr[data-id]'))
+          .map(r => parseInt(r.dataset.id) || 0)
+);
+
+document.getElementById('refreshBtn').addEventListener('click', fetchAndRender);
+document.getElementById('clearBtn').addEventListener('click', async () => {
+  if (!confirm('Clear all logs?')) return;
+  await fetch('/api/logs/clear', { method: 'POST' });
+  fetchAndRender();
+});
+
+async function fetchAndRender() {
+  try {
+    const res = await fetch('/api/logs');
+    if (!res.ok) return;
+    const logs = await res.json();
+    renderStats(logs);
+    renderTable(logs);
+  } catch (e) {
+    console.error('Log refresh failed:', e);
+  }
+}
+
+function renderStats(logs) {
+  const vals = {
+    'stat-total':     logs.length,
+    'stat-attacks':   logs.filter(l => l.suspicious).length,
+    'stat-successes': logs.filter(l => l.event_type === 'LOGIN_SUCCESS').length,
+    'stat-blocked':   logs.filter(l => BLOCKED_TYPES.has(l.event_type)).length,
+  };
+  for (const [id, val] of Object.entries(vals)) {
+    const el = document.getElementById(id);
+    if (el && parseInt(el.textContent) !== val) {
+      window.animateCount(el, val);
+    }
+  }
+}
+
+function renderTable(logs) {
+  const tbody = document.getElementById('logBody');
+  if (!logs.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No events logged yet.</td></tr>';
+    return;
+  }
+
+  const newMaxId = logs.length ? Math.max(...logs.map(l => l.id)) : 0;
+  const prevLast = lastSeenId;
+  lastSeenId = newMaxId;
+
+  tbody.innerHTML = logs.map(log => {
+    const isNew   = log.id > prevLast;
+    const rowClass = (log.suspicious ? 'row-suspicious'
+                    : log.event_type === 'LOGIN_SUCCESS' ? 'row-success'
+                    : log.event_type === 'MODE_CHANGE'   ? 'row-info'
+                    : '') + (isNew ? ' row-new' : '');
+
+    const badgeClass = 'event-' + log.event_type.toLowerCase().replace(/_/g, '-');
+
+    const statusBadge = log.suspicious
+      ? '<span class="status-badge status-attack">⚠ ATTACK</span>'
+      : BLOCKED_TYPES.has(log.event_type)
+        ? '<span class="status-badge status-blocked">🛡 BLOCKED</span>'
+        : log.event_type === 'LOGIN_SUCCESS'
+          ? '<span class="status-badge status-ok">✓ OK</span>'
+          : '<span class="status-badge status-normal">— normal</span>';
+
+    // Escape detail text to prevent XSS in the dashboard itself
+    const detail = log.detail
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const rs = parseInt(log.risk_score) || 0;
+    const rl = rs >= 75 ? 'critical' : rs >= 50 ? 'high' : rs >= 25 ? 'medium' : rs > 0 ? 'low' : 'none';
+    const riskCell = rs > 0
+      ? `<span class="risk-mini risk-${rl}">${rs}</span>`
+      : `<span class="risk-mini risk-none">—</span>`;
+
+    return `
+      <tr class="${rowClass}" data-id="${log.id}">
+        <td class="td-time">${log.created_at}</td>
+        <td><span class="event-badge ${badgeClass}">${log.event_type}</span></td>
+        <td class="td-detail">${detail}</td>
+        <td>${log.ip}</td>
+        <td><span class="mode-tag mode-${log.mode}">${log.mode}</span></td>
+        <td>${riskCell}</td>
+        <td>${statusBadge}</td>
+      </tr>`;
+  }).join('');
+}
+
+// Auto-refresh in background
+setInterval(fetchAndRender, REFRESH_INTERVAL);
+</script>
+
+{% endblock %}

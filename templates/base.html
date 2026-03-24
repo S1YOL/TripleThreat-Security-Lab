@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TripleThreat Security Lab</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body class="mode-{{ mode }}">
+
+  <!-- ── Top Navigation ─────────────────────────────────────── -->
+  <nav class="navbar">
+    <div class="nav-brand">⚔️ TripleThreat Security Lab</div>
+
+    <!-- Mode banner — color driven by body class -->
+    <div class="mode-banner">
+      {% if mode == 'vulnerable' %}
+        ⚠️&nbsp; VULNERABLE MODE &nbsp;— attacks <strong>will succeed</strong>
+      {% elif mode == 'partial' %}
+        🔧&nbsp; PARTIAL MODE &nbsp;— SQLi fixed, XSS &amp; IDOR still open
+      {% else %}
+        🛡️&nbsp; SECURE MODE &nbsp;— attacks <strong>will be blocked</strong>
+      {% endif %}
+    </div>
+
+    <div class="nav-right">
+      <!-- 3-way mode selector -->
+      <div class="mode-selector" id="modeSelector">
+        <button class="mode-opt {% if mode == 'vulnerable' %}active{% endif %}"
+                data-mode="vulnerable">⚠ Vuln</button>
+        <button class="mode-opt {% if mode == 'partial' %}active{% endif %}"
+                data-mode="partial">🔧 Partial</button>
+        <button class="mode-opt {% if mode == 'secure' %}active{% endif %}"
+                data-mode="secure">🛡 Secure</button>
+      </div>
+
+      <!-- Nav links (only when logged in) -->
+      {% if session.get('user') %}
+        <a href="/dashboard" class="nav-link {% if request.path == '/dashboard' %}nav-active{% endif %}">Dashboard</a>
+        <a href="/lab"       class="nav-link {% if request.path == '/lab' %}nav-active{% endif %}">Lab</a>
+        <a href="/comments"  class="nav-link {% if request.path == '/comments' %}nav-active{% endif %}">Comments</a>
+        <a href="/profile"   class="nav-link {% if request.path.startswith('/profile') %}nav-active{% endif %}">Profile</a>
+        <a href="/logout"    class="nav-link nav-logout">Logout</a>
+      {% endif %}
+    </div>
+  </nav>
+
+  <!-- ── Page content ────────────────────────────────────────── -->
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="/static/js/main.js"></script>
+</body>
+</html>

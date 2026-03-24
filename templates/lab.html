@@ -1,0 +1,860 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-wide">
+  <div class="lab-header">
+    <h1>Interactive Security Lab</h1>
+    <p class="subtitle">Hands-on SQLi demos — current mode:
+      <strong class="mode-chip mode-chip-{{ mode }}">{{ mode | upper }}</strong>
+    </p>
+  </div>
+
+  <!-- ── DB Schema (collapsible, always visible) ─────────────── -->
+  <details class="schema-panel">
+    <summary>🗄 Database Schema <span class="schema-hint">— expand to see what you're attacking</span></summary>
+    <div class="schema-grid">
+      <div class="schema-table">
+        <div class="schema-table-name">users</div>
+        <table class="schema-col-table">
+          <tr><td class="col-name">id</td><td class="col-type">INTEGER PK</td></tr>
+          <tr><td class="col-name">username</td><td class="col-type">TEXT UNIQUE</td><td class="col-note">admin · alice · bob</td></tr>
+          <tr><td class="col-name">password_plain</td><td class="col-type">TEXT</td><td class="col-note vuln-note">⚠ plain text (demo only)</td></tr>
+          <tr><td class="col-name">password_hash</td><td class="col-type">TEXT</td><td class="col-note">bcrypt hash</td></tr>
+          <tr><td class="col-name">display_name</td><td class="col-type">TEXT</td><td class="col-note">2nd-order demo</td></tr>
+          <tr><td class="col-name">created_at</td><td class="col-type">DATETIME</td></tr>
+        </table>
+      </div>
+      <div class="schema-table">
+        <div class="schema-table-name">comments</div>
+        <table class="schema-col-table">
+          <tr><td class="col-name">id</td><td class="col-type">INTEGER PK</td></tr>
+          <tr><td class="col-name">author</td><td class="col-type">TEXT</td></tr>
+          <tr><td class="col-name">content</td><td class="col-type">TEXT</td><td class="col-note vuln-note">⚠ XSS demo: rendered raw</td></tr>
+          <tr><td class="col-name">created_at</td><td class="col-type">DATETIME</td></tr>
+        </table>
+      </div>
+      <div class="schema-table">
+        <div class="schema-table-name">logs</div>
+        <table class="schema-col-table">
+          <tr><td class="col-name">id</td><td class="col-type">INTEGER PK</td></tr>
+          <tr><td class="col-name">event_type</td><td class="col-type">TEXT</td></tr>
+          <tr><td class="col-name">detail</td><td class="col-type">TEXT</td></tr>
+          <tr><td class="col-name">ip</td><td class="col-type">TEXT</td></tr>
+          <tr><td class="col-name">suspicious</td><td class="col-type">INTEGER</td></tr>
+          <tr><td class="col-name">risk_score</td><td class="col-type">INTEGER</td></tr>
+          <tr><td class="col-name">mode</td><td class="col-type">TEXT</td></tr>
+          <tr><td class="col-name">created_at</td><td class="col-type">DATETIME</td></tr>
+        </table>
+      </div>
+      <div class="schema-table">
+        <div class="schema-table-name">Seed credentials</div>
+        <table class="schema-col-table">
+          <tr><td class="col-name">admin</td><td class="col-type">password123</td></tr>
+          <tr><td class="col-name">alice</td><td class="col-type">alice2024</td></tr>
+          <tr><td class="col-name">bob</td><td class="col-type">letmein</td></tr>
+        </table>
+      </div>
+    </div>
+  </details>
+
+  <!-- ── Tab bar ──────────────────────────────────────────────── -->
+  <div class="tab-bar">
+    <button class="tab-btn active" data-tab="query">🔍 Query Visualizer</button>
+    <button class="tab-btn"        data-tab="attack">⚡ Attack Simulator</button>
+    <button class="tab-btn"        data-tab="blind">👁 Blind SQLi</button>
+    <button class="tab-btn"        data-tab="second">🔄 Second-Order</button>
+    <button class="tab-btn"        data-tab="detect">🔎 Detection Engine</button>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TAB 1 — Query Visualizer
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="tab-panel active" id="tab-query">
+    <div class="card">
+      <h2>Query Visualizer</h2>
+      <p class="tab-desc">
+        Type any input below and see how it lands inside the SQL query in real time.
+        Injection syntax is highlighted in red on the vulnerable path.
+      </p>
+
+      <div class="query-inputs">
+        <label>Username
+          <input id="qUsername" type="text" placeholder="' OR '1'='1' --"
+                 class="lab-input" autocomplete="off" />
+        </label>
+        <label>Password
+          <input id="qPassword" type="text" placeholder="anything"
+                 class="lab-input" autocomplete="off" />
+        </label>
+        <button id="qRunBtn" class="btn btn-primary">Run Query</button>
+      </div>
+
+      <!-- Risk badge -->
+      <div id="qRiskBadge" class="risk-badge risk-none hidden">NONE</div>
+
+      <!-- Side-by-side query panels -->
+      <div class="query-compare">
+        <div class="query-panel query-vuln">
+          <div class="panel-label">⚠ Vulnerable (String Concat)</div>
+          <pre id="qVulnQuery" class="query-pre"></pre>
+          <div class="panel-footer">
+            Injection payload is <span class="injected-label">highlighted in red</span>
+          </div>
+        </div>
+        <div class="query-panel query-safe">
+          <div class="panel-label">✅ Secure (Parameterized)</div>
+          <pre id="qSafeQuery" class="query-pre"></pre>
+          <div id="qParamNote" class="panel-footer"></div>
+        </div>
+      </div>
+
+      <!-- Result -->
+      <div id="qResult" class="result-box hidden">
+        <span id="qResultLabel"></span>
+        <span id="qResultUser"></span>
+      </div>
+
+      <!-- Matched signatures -->
+      <div id="qSigList" class="sig-list hidden">
+        <h4>Matched Signatures</h4>
+        <div id="qSigItems"></div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TAB 2 — Attack Simulator
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-attack">
+    <div class="card">
+      <h2>Attack Simulator</h2>
+      <p class="tab-desc">
+        Select a pre-built payload and launch it against the current mode.
+        In <strong>Vulnerable</strong> mode the attack runs against the raw
+        concatenation path; in <strong>Partial/Secure</strong> it hits the
+        parameterized path and is blocked.
+      </p>
+
+      <table class="payload-table">
+        <thead>
+          <tr>
+            <th>Name</th><th>Category</th><th>Difficulty</th><th>CVSS</th><th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in payloads %}
+          <tr>
+            <td>
+              <strong>{{ p.name }}</strong>
+              <div class="payload-technique">{{ p.technique }}</div>
+            </td>
+            <td><span class="cat-badge cat-{{ p.category | lower | replace('_','-') }}">{{ p.category }}</span></td>
+            <td><span class="diff-badge diff-{{ p.difficulty | lower }}">{{ p.difficulty }}</span></td>
+            <td><span class="cvss-score {% if p.cvss >= 9 %}cvss-critical{% elif p.cvss >= 7 %}cvss-high{% else %}cvss-medium{% endif %}">{{ p.cvss }}</span></td>
+            <td>
+              <button class="btn btn-sm btn-attack launch-btn"
+                      data-id="{{ p.id }}"
+                      data-desc="{{ p.description }}">Launch</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <!-- Result panel (hidden until first launch) -->
+      <div id="attackResult" class="attack-result-panel hidden">
+        <div class="attack-result-header">
+          <span id="attackResultLabel" class="attack-result-label"></span>
+          <span id="attackResultPayload" class="attack-result-payload-name"></span>
+          <span id="attackResultMs" class="attack-result-ms"></span>
+        </div>
+
+        <div class="attack-desc-box" id="attackDescBox"></div>
+
+        <div class="query-compare">
+          <div class="query-panel query-vuln">
+            <div class="panel-label">⚠ Vulnerable Query</div>
+            <pre id="attackVulnQuery" class="query-pre"></pre>
+          </div>
+          <div class="query-panel query-safe">
+            <div class="panel-label">✅ Parameterized Query</div>
+            <pre id="attackSafeQuery" class="query-pre"></pre>
+          </div>
+        </div>
+
+        <div class="attack-risk-row">
+          <div id="attackRiskBadge" class="risk-badge risk-none">NONE</div>
+          <div id="attackSigList" class="sig-list-inline"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TAB 3 — Blind SQLi
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-blind">
+    <div class="card">
+      <h2>Blind SQL Injection</h2>
+      <p class="tab-desc">
+        The endpoint only returns "found" or "not found" — no data is shown.
+        Yet an attacker can still extract information by asking yes/no questions
+        through injected SQL. Try both boolean and time-based probes below.
+      </p>
+
+      <div class="blind-section">
+        <h3>Boolean-Based Probe</h3>
+        <p class="section-desc">
+          Does the response change when you append a TRUE vs FALSE condition?
+          Try these on the vulnerable path:
+        </p>
+        <div class="blind-examples">
+          <code class="blind-chip" data-probe="admin' AND '1'='1">admin' AND '1'='1</code>
+          <code class="blind-chip" data-probe="admin' AND '1'='2">admin' AND '1'='2</code>
+          <code class="blind-chip" data-probe="admin' AND SUBSTRING(password_plain,1,1)='p'--">admin' AND SUBSTRING(password_plain,1,1)='p'--</code>
+        </div>
+      </div>
+
+      <div class="blind-controls">
+        <label>Username / Probe
+          <input id="blindInput" type="text"
+                 placeholder="admin' AND SUBSTRING(password_plain,1,1)='p'--"
+                 class="lab-input" autocomplete="off" />
+        </label>
+        <div class="blind-path-row">
+          <label class="radio-label">
+            <input type="radio" name="blindPath" value="vulnerable" checked /> Vulnerable path
+          </label>
+          <label class="radio-label">
+            <input type="radio" name="blindPath" value="secure" /> Secure path
+          </label>
+        </div>
+        <button id="blindRunBtn" class="btn btn-primary">Probe</button>
+      </div>
+
+      <div id="blindResult" class="blind-result hidden">
+        <div class="blind-result-row">
+          <span class="blind-found-label" id="blindFoundLabel"></span>
+          <span class="blind-elapsed" id="blindElapsed"></span>
+          <span class="blind-time-badge hidden" id="blindTimeBadge">⏱ TIME-BASED</span>
+        </div>
+        <pre id="blindQuery" class="query-pre blind-query-pre"></pre>
+        <div id="blindRiskBadge" class="risk-badge risk-none"></div>
+      </div>
+
+      <div class="blind-section">
+        <h3>Time-Based Probe</h3>
+        <p class="section-desc">
+          When there's no data in the response at all, timing becomes the oracle.
+          The payload below uses <code>randomblob()</code> to simulate CPU delay.
+        </p>
+        <div class="blind-examples">
+          <code class="blind-chip" data-probe="admin' AND (SELECT CASE WHEN SUBSTRING(password_plain,1,1)='p' THEN randomblob(50000000) ELSE 1 END) --">Time-based: char='p' (slow if true)</code>
+          <code class="blind-chip" data-probe="admin' AND (SELECT CASE WHEN SUBSTRING(password_plain,1,1)='z' THEN randomblob(50000000) ELSE 1 END) --">Time-based: char='z' (instant if false)</code>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TAB 4 — Second-Order Injection
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-second">
+    <div class="card">
+      <h2>Second-Order (Stored) SQL Injection</h2>
+      <p class="tab-desc">
+        <strong>Stage 1</strong> — store a malicious value (always parameterized — safe).<br>
+        <strong>Stage 2</strong> — that stored value is used unsafely in a later query.<br>
+        The vulnerability is invisible at the storage point and fires elsewhere.
+      </p>
+
+      <!-- Stage 1 -->
+      <div class="so-stage">
+        <div class="so-stage-label">Stage 1 — Store Display Name
+          <span class="so-stage-note">(always parameterized — no injection possible here)</span>
+        </div>
+        <div class="so-input-row">
+          <input id="soName" type="text" placeholder="admin'--"
+                 class="lab-input" autocomplete="off"
+                 value="{{ display_name }}" />
+          <button id="soStoreBtn" class="btn btn-primary">Store</button>
+        </div>
+        <div id="soStoreResult" class="so-feedback hidden"></div>
+        <div class="so-examples">
+          <span class="so-chip" data-name="admin'--">admin'-- (bypass)</span>
+          <span class="so-chip" data-name="' OR '1'='1">OR bypass</span>
+          <span class="so-chip" data-name="alice">alice (benign)</span>
+        </div>
+      </div>
+
+      <!-- Stage 2 -->
+      <div class="so-stage">
+        <div class="so-stage-label">Stage 2 — Trigger Second-Order Query
+          <span class="so-stage-note">(current mode: <strong>{{ mode }}</strong>)</span>
+        </div>
+        <p class="section-desc">
+          Fires a query using the stored <code>display_name</code>.
+          In <strong>vulnerable</strong> mode this is unsafely concatenated —
+          the injection planted in Stage 1 fires here.
+        </p>
+        <button id="soQueryBtn" class="btn btn-primary">Execute Query</button>
+
+        <div id="soQueryResult" class="hidden">
+          <div class="query-compare" style="margin-top:1rem">
+            <div class="query-panel query-vuln">
+              <div class="panel-label">⚠ Vulnerable Query</div>
+              <pre id="soVulnQuery" class="query-pre"></pre>
+            </div>
+            <div class="query-panel query-safe">
+              <div class="panel-label">✅ Parameterized Query</div>
+              <pre id="soSafeQuery" class="query-pre">SELECT * FROM users WHERE username = ?<br>-- Parameter: [display_name value]</pre>
+            </div>
+          </div>
+          <div id="soResultBox" class="result-box"></div>
+          <div id="soRiskBadge" class="risk-badge risk-none" style="margin-top:.75rem"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TAB 5 — Detection Engine
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-detect">
+    <div class="card">
+      <h2>Detection Engine</h2>
+      <p class="tab-desc">
+        Test any string against the 35-signature library. See exactly which
+        patterns fire, their weights, and how the risk score is calculated.
+        This is the same engine that runs on every login and comment request.
+      </p>
+
+      <div class="detect-input-row">
+        <textarea id="detectInput" class="lab-input detect-textarea"
+                  placeholder="Paste a payload here, e.g.  ' OR '1'='1' --  or  <script>alert(1)</script>  or mix categories..."
+                  rows="3"></textarea>
+        <button id="detectBtn" class="btn btn-primary detect-btn">Analyze</button>
+      </div>
+
+      <!-- Quick payload chips -->
+      <div class="detect-chips">
+        <span class="detect-chip" data-val="' OR '1'='1' --">OR bypass</span>
+        <span class="detect-chip" data-val="admin'--">admin'--</span>
+        <span class="detect-chip" data-val="' UNION SELECT 1,username,password_plain,4,5 FROM users--">UNION dump</span>
+        <span class="detect-chip" data-val="admin' AND SUBSTRING(password_plain,1,1)='p'--">Blind substr</span>
+        <span class="detect-chip" data-val="admin' AND (SELECT CASE WHEN 1=1 THEN randomblob(50000000) ELSE 1 END) --">Time-based</span>
+        <span class="detect-chip" data-val="'; DROP TABLE users--">DROP TABLE</span>
+        <span class="detect-chip" data-val="<script>alert(document.cookie)</script>">XSS script</span>
+        <span class="detect-chip" data-val='<img src=x onerror="alert(1)">'>XSS img</span>
+        <span class="detect-chip" data-val="SELECT * FROM sqlite_master">Schema enum</span>
+        <span class="detect-chip" data-val="hello world">Clean input</span>
+      </div>
+
+      <!-- Score summary -->
+      <div id="detectSummary" class="detect-summary hidden">
+        <div id="detectRiskBadge" class="risk-badge risk-none"></div>
+        <div class="detect-score-detail">
+          <span id="detectScoreText"></span>
+          <span id="detectCats" class="detect-cats"></span>
+        </div>
+        <div id="detectScoreBar" class="detect-score-bar">
+          <div id="detectScoreFill" class="detect-score-fill"></div>
+        </div>
+        <div class="detect-score-formula">
+          Score formula: each weight-10 match → 30pts. Multiple matches stack
+          (diminishing returns). Capped at 100. See <code>detector.py → analyze()</code>.
+        </div>
+      </div>
+
+      <!-- Matched signatures -->
+      <div id="detectMatches" class="detect-matches hidden">
+        <h4>Matched Signatures (<span id="detectMatchCount">0</span>)</h4>
+        <table class="detect-sig-table">
+          <thead>
+            <tr><th>ID</th><th>Category</th><th>Weight</th><th>Description</th><th>Pattern</th></tr>
+          </thead>
+          <tbody id="detectSigBody"></tbody>
+        </table>
+      </div>
+
+      <!-- All signatures library -->
+      <details class="sig-library" id="sigLibraryPanel">
+        <summary>📚 Full Signature Library (35 signatures)</summary>
+        <div id="sigLibraryBody" class="sig-library-grid"></div>
+      </details>
+    </div>
+  </div>
+
+</div><!-- .page-wide -->
+
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+//  Lab JavaScript — tabs, query viz, attack sim, blind, 2nd-order
+// ══════════════════════════════════════════════════════════════════
+
+// ── Tabs ──────────────────────────────────────────────────────────
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+
+// ── Helpers ───────────────────────────────────────────────────────
+function riskClass(level) {
+  return 'risk-' + (level || 'none').toLowerCase();
+}
+
+function renderRiskBadge(el, risk) {
+  el.className = 'risk-badge ' + riskClass(risk.risk_level);
+  el.textContent = risk.risk_level + ' (score: ' + risk.score + ')';
+  el.classList.remove('hidden');
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Wrap injection patterns in <span class="injected"> for highlight
+function highlightInjection(query, username, password) {
+  let safe = escapeHtml(query);
+  // highlight the username portion between quotes
+  [username, password].forEach(val => {
+    if (!val) return;
+    const escaped = escapeHtml(val);
+    // simple replace — sufficient for demo
+    safe = safe.split(escaped).join('<span class="injected">' + escaped + '</span>');
+  });
+  return safe;
+}
+
+function renderSigList(container, matches) {
+  if (!matches || !matches.length) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = matches.map(m =>
+    `<span class="sig-chip" title="${escapeHtml(m.description)}">${m.id}</span>`
+  ).join('');
+}
+
+
+// ── Tab 1: Query Visualizer ───────────────────────────────────────
+const qUsername  = document.getElementById('qUsername');
+const qPassword  = document.getElementById('qPassword');
+const qRunBtn    = document.getElementById('qRunBtn');
+const qVulnQuery = document.getElementById('qVulnQuery');
+const qSafeQuery = document.getElementById('qSafeQuery');
+const qParamNote = document.getElementById('qParamNote');
+const qRiskBadge = document.getElementById('qRiskBadge');
+const qResult    = document.getElementById('qResult');
+const qResultLabel = document.getElementById('qResultLabel');
+const qResultUser  = document.getElementById('qResultUser');
+const qSigList   = document.getElementById('qSigList');
+const qSigItems  = document.getElementById('qSigItems');
+
+async function runQueryViz() {
+  const username = qUsername.value;
+  const password = qPassword.value;
+
+  qRunBtn.disabled = true;
+  qRunBtn.textContent = 'Running…';
+
+  try {
+    const res = await fetch('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const d = await res.json();
+
+    // Vulnerable query with injection highlighted
+    qVulnQuery.innerHTML = highlightInjection(d.vulnerable_query, username, password);
+
+    // Safe query (no highlight — injection is inert)
+    qSafeQuery.textContent = d.safe_query;
+    qParamNote.textContent = d.param_note;
+
+    // Risk badge
+    renderRiskBadge(qRiskBadge, d.risk);
+
+    // Result
+    const success = d.result === 'SUCCESS';
+    qResult.className = 'result-box ' + (success ? 'result-success' : 'result-failed');
+    qResult.classList.remove('hidden');
+    qResultLabel.textContent = success ? '✓ Auth succeeded' : '✗ Auth failed';
+    qResultUser.textContent  = success ? (' — logged in as ' + d.user_obtained) : '';
+
+    // Signature list
+    if (d.risk.matches.length) {
+      qSigList.classList.remove('hidden');
+      renderSigList(qSigItems, d.risk.matches);
+    } else {
+      qSigList.classList.add('hidden');
+    }
+
+  } catch(e) {
+    toast('Query request failed', 'danger');
+  } finally {
+    qRunBtn.disabled = false;
+    qRunBtn.textContent = 'Run Query';
+  }
+}
+
+qRunBtn.addEventListener('click', runQueryViz);
+[qUsername, qPassword].forEach(inp => {
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') runQueryViz(); });
+});
+
+// Live risk badge while typing (debounced, no full query execution)
+let liveRiskTimer = null;
+function updateLiveRisk() {
+  const text = (qUsername.value + ' ' + qPassword.value).trim();
+  if (!text) {
+    qRiskBadge.classList.add('hidden');
+    return;
+  }
+  clearTimeout(liveRiskTimer);
+  liveRiskTimer = setTimeout(async () => {
+    try {
+      const res = await fetch('/api/detect?' + new URLSearchParams({ text }));
+      const d   = await res.json();
+      if (d.score > 0) renderRiskBadge(qRiskBadge, d);
+      else qRiskBadge.classList.add('hidden');
+    } catch(e) {}
+  }, 300);
+}
+[qUsername, qPassword].forEach(inp => inp.addEventListener('input', updateLiveRisk));
+
+
+// ── Tab 2: Attack Simulator ───────────────────────────────────────
+const attackResult      = document.getElementById('attackResult');
+const attackResultLabel = document.getElementById('attackResultLabel');
+const attackResultPayload = document.getElementById('attackResultPayload');
+const attackResultMs    = document.getElementById('attackResultMs');
+const attackDescBox     = document.getElementById('attackDescBox');
+const attackVulnQuery   = document.getElementById('attackVulnQuery');
+const attackSafeQuery   = document.getElementById('attackSafeQuery');
+const attackRiskBadge   = document.getElementById('attackRiskBadge');
+const attackSigList     = document.getElementById('attackSigList');
+
+document.querySelectorAll('.launch-btn').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const payloadId = btn.dataset.id;
+    const desc      = btn.dataset.desc;
+
+    // Show description immediately
+    attackDescBox.textContent = desc;
+    attackResult.classList.remove('hidden');
+    attackResultLabel.textContent = '…';
+    attackResultLabel.className = 'attack-result-label';
+    btn.disabled = true;
+    btn.textContent = '…';
+
+    try {
+      const res = await fetch('/api/attack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload_id: payloadId }),
+      });
+      const d = await res.json();
+      if (d.error) { toast(d.error, 'danger'); return; }
+
+      const isSuccess = d.result === 'SUCCESS';
+      attackResultLabel.textContent = isSuccess ? '💥 SUCCESS' : (d.result === 'BLOCKED' ? '🛡 BLOCKED' : '✗ FAILED');
+      attackResultLabel.className   = 'attack-result-label ' +
+        (isSuccess ? 'label-success' : d.result === 'BLOCKED' ? 'label-blocked' : 'label-failed');
+
+      attackResultPayload.textContent = d.payload.name + ' [' + d.payload.category + ']';
+      attackResultMs.textContent      = d.elapsed_ms + 'ms';
+
+      attackVulnQuery.innerHTML = highlightInjection(
+        d.query_executed,
+        d.payload && d.payload.username,
+        d.payload && d.payload.password
+      );
+      attackSafeQuery.textContent = d.query_safe;
+
+      renderRiskBadge(attackRiskBadge, d.risk);
+      renderSigList(attackSigList, d.risk.matches);
+
+      if (isSuccess) {
+        toast('Attack succeeded — user: ' + d.user_obtained, 'danger', 4000);
+      } else if (d.result === 'BLOCKED') {
+        toast('Attack blocked by parameterized query', 'success', 3000);
+      }
+
+    } catch(e) {
+      toast('Attack request failed', 'danger');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Launch';
+    }
+  });
+});
+
+
+// ── Tab 3: Blind SQLi ─────────────────────────────────────────────
+const blindInput     = document.getElementById('blindInput');
+const blindRunBtn    = document.getElementById('blindRunBtn');
+const blindResult    = document.getElementById('blindResult');
+const blindFoundLabel = document.getElementById('blindFoundLabel');
+const blindElapsed   = document.getElementById('blindElapsed');
+const blindTimeBadge = document.getElementById('blindTimeBadge');
+const blindQuery     = document.getElementById('blindQuery');
+const blindRiskBadge = document.getElementById('blindRiskBadge');
+
+document.querySelectorAll('.blind-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    blindInput.value = chip.dataset.probe;
+    blindInput.focus();
+  });
+});
+
+async function runBlind() {
+  const username = blindInput.value.trim();
+  if (!username) return;
+
+  const path = document.querySelector('input[name="blindPath"]:checked').value;
+  blindRunBtn.disabled = true;
+  blindRunBtn.textContent = 'Probing…';
+  blindTimeBadge.classList.add('hidden');
+
+  try {
+    const params = new URLSearchParams({ username, mode_override: path });
+    const res = await fetch('/api/blind?' + params);
+    const d   = await res.json();
+
+    blindResult.classList.remove('hidden');
+    const found = d.found;
+    blindFoundLabel.textContent = found ? '✓ USER FOUND' : '✗ NOT FOUND';
+    blindFoundLabel.className   = 'blind-found-label ' + (found ? 'found-yes' : 'found-no');
+    blindElapsed.textContent    = d.elapsed_ms + 'ms';
+
+    if (d.time_based) blindTimeBadge.classList.remove('hidden');
+
+    blindQuery.textContent = d.query || ('SELECT id FROM users WHERE username=\'' + username + '\'');
+    renderRiskBadge(blindRiskBadge, d.risk);
+
+    if (d.time_based && found) {
+      toast('Slow response — time-based condition was TRUE', 'warn', 4000);
+    }
+  } catch(e) {
+    toast('Blind probe failed', 'danger');
+  } finally {
+    blindRunBtn.disabled = false;
+    blindRunBtn.textContent = 'Probe';
+  }
+}
+
+blindRunBtn.addEventListener('click', runBlind);
+blindInput.addEventListener('keydown', e => { if (e.key === 'Enter') runBlind(); });
+
+
+// ── Tab 4: Second-Order ───────────────────────────────────────────
+const soName        = document.getElementById('soName');
+const soStoreBtn    = document.getElementById('soStoreBtn');
+const soStoreResult = document.getElementById('soStoreResult');
+const soQueryBtn    = document.getElementById('soQueryBtn');
+const soQueryResult = document.getElementById('soQueryResult');
+const soVulnQuery   = document.getElementById('soVulnQuery');
+const soResultBox   = document.getElementById('soResultBox');
+const soRiskBadge   = document.getElementById('soRiskBadge');
+
+document.querySelectorAll('.so-chip').forEach(chip => {
+  chip.addEventListener('click', () => { soName.value = chip.dataset.name; });
+});
+
+soStoreBtn.addEventListener('click', async () => {
+  const name = soName.value.trim();
+  if (!name) return;
+
+  soStoreBtn.disabled = true;
+  try {
+    const res = await fetch('/api/second-order/store', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: name }),
+    });
+    const d = await res.json();
+    soStoreResult.classList.remove('hidden');
+    soStoreResult.className = 'so-feedback so-feedback-ok';
+    soStoreResult.textContent = '✓ Stored: "' + d.display_name + '" — stored safely via parameterized INSERT.';
+    toast('Display name stored (safely)', 'success', 2500);
+  } catch(e) {
+    toast('Store failed', 'danger');
+  } finally {
+    soStoreBtn.disabled = false;
+  }
+});
+
+soQueryBtn.addEventListener('click', async () => {
+  soQueryBtn.disabled = true;
+  try {
+    const res = await fetch('/api/second-order/query');
+    const d   = await res.json();
+
+    soQueryResult.classList.remove('hidden');
+
+    // Build the vulnerable query string
+    const displayName = d.display_name || '';
+    const vulnQ = "SELECT * FROM users WHERE username='" + displayName + "'";
+    soVulnQuery.innerHTML = highlightInjection(vulnQ, displayName, '');
+
+    const obtained = d.user;
+    const mode     = d.mode;
+    soResultBox.className = 'result-box ' + (obtained ? 'result-success' : 'result-failed');
+    soResultBox.textContent = obtained
+      ? '💥 Query returned user: ' + obtained + ' (mode: ' + mode + ')'
+      : '✗ No user matched — injection neutralized (mode: ' + mode + ')';
+
+    renderRiskBadge(soRiskBadge, d.risk);
+
+    if (obtained && mode === 'vulnerable') {
+      toast('Second-order injection succeeded: ' + obtained, 'danger', 5000);
+    }
+  } catch(e) {
+    toast('Query failed', 'danger');
+  } finally {
+    soQueryBtn.disabled = false;
+  }
+});
+
+
+// ── Tab 5: Detection Engine ───────────────────────────────────────
+const detectInput   = document.getElementById('detectInput');
+const detectBtn     = document.getElementById('detectBtn');
+const detectSummary = document.getElementById('detectSummary');
+const detectRiskBadge = document.getElementById('detectRiskBadge');
+const detectScoreText = document.getElementById('detectScoreText');
+const detectCats    = document.getElementById('detectCats');
+const detectScoreFill = document.getElementById('detectScoreFill');
+const detectMatches = document.getElementById('detectMatches');
+const detectMatchCount = document.getElementById('detectMatchCount');
+const detectSigBody = document.getElementById('detectSigBody');
+const sigLibraryBody = document.getElementById('sigLibraryBody');
+
+// Chip click → fill textarea
+document.querySelectorAll('.detect-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    detectInput.value = chip.dataset.val;
+    runDetect();
+  });
+});
+
+const CAT_COLORS = {
+  AUTH_BYPASS:   '#f85149', UNION_ATTACK: '#c084fc', BLIND_BOOLEAN: '#d29922',
+  BLIND_TIME:    '#79c0ff', ERROR_BASED:  '#f97316', SCHEMA_ENUM:  '#56d364',
+  STACKED:       '#ff6b6b', XSS:          '#fb923c', GENERIC:      '#8b949e',
+};
+
+function catStyle(cat) {
+  const c = CAT_COLORS[cat] || '#8b949e';
+  return `style="color:${c};border-color:${c}40;background:${c}15"`;
+}
+
+async function runDetect() {
+  const text = detectInput.value;
+  if (!text.trim()) return;
+
+  detectBtn.disabled = true;
+  detectBtn.textContent = '…';
+
+  try {
+    const res = await fetch('/api/detect?' + new URLSearchParams({ text }));
+    const d   = await res.json();
+
+    // Score summary
+    detectSummary.classList.remove('hidden');
+    renderRiskBadge(detectRiskBadge, d);
+
+    detectScoreText.textContent = `Score: ${d.score}/100  ·  ${d.matches.length} signature${d.matches.length !== 1 ? 's' : ''} matched`;
+    detectCats.innerHTML = d.categories.map(cat =>
+      `<span class="detect-cat-chip" ${catStyle(cat)}>${cat}</span>`
+    ).join('');
+
+    // Score bar
+    const pct = Math.min(d.score, 100);
+    const barColor = d.score >= 75 ? '#ff0000' : d.score >= 50 ? '#f85149' : d.score >= 25 ? '#f97316' : '#d29922';
+    detectScoreFill.style.width   = pct + '%';
+    detectScoreFill.style.background = barColor;
+
+    // Matched signatures table
+    if (d.matches.length) {
+      detectMatches.classList.remove('hidden');
+      detectMatchCount.textContent = d.matches.length;
+      detectSigBody.innerHTML = d.matches.map(m => `
+        <tr class="sig-row-matched">
+          <td><code class="sig-id">${m.id}</code></td>
+          <td><span class="detect-cat-chip" ${catStyle(m.category)}>${m.category}</span></td>
+          <td><span class="weight-bar">
+            ${'█'.repeat(m.weight)}${'░'.repeat(10 - m.weight)}
+            <span class="weight-num">${m.weight}/10</span>
+          </span></td>
+          <td>${escapeHtml(m.description)}</td>
+          <td><code class="pattern-code">${escapeHtml(m.pattern)}</code></td>
+        </tr>`).join('');
+    } else {
+      detectMatches.classList.add('hidden');
+    }
+
+    // Load full signature library on first use
+    if (!sigLibraryBody.dataset.loaded) {
+      sigLibraryBody.dataset.loaded = '1';
+      renderSigLibrary(d.all_signatures);
+    } else {
+      // Highlight matched sigs in library
+      document.querySelectorAll('.lib-sig-row').forEach(row => {
+        const matched = d.matches.some(m => m.id === row.dataset.id);
+        row.classList.toggle('lib-sig-matched', matched);
+      });
+    }
+
+  } catch(e) {
+    toast('Detection failed', 'danger');
+  } finally {
+    detectBtn.disabled = false;
+    detectBtn.textContent = 'Analyze';
+  }
+}
+
+function renderSigLibrary(sigs) {
+  if (!sigs) return;
+  const byCat = {};
+  sigs.forEach(s => { (byCat[s.category] = byCat[s.category] || []).push(s); });
+
+  sigLibraryBody.innerHTML = Object.entries(byCat).map(([cat, list]) => `
+    <div class="lib-cat-group">
+      <div class="lib-cat-header" ${catStyle(cat)}>${cat}</div>
+      ${list.map(s => `
+        <div class="lib-sig-row" data-id="${s.id}">
+          <span class="sig-id">${s.id}</span>
+          <span class="lib-weight">w=${s.weight}</span>
+          <span class="lib-desc">${escapeHtml(s.description)}</span>
+          <code class="lib-pattern">${escapeHtml(s.pattern)}</code>
+        </div>`).join('')}
+    </div>`).join('');
+}
+
+detectBtn.addEventListener('click', runDetect);
+detectInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runDetect();
+});
+
+// Debounced live analysis while typing
+let detectTimer = null;
+detectInput.addEventListener('input', () => {
+  clearTimeout(detectTimer);
+  detectTimer = setTimeout(runDetect, 400);
+});
+</script>
+
+{% endblock %}

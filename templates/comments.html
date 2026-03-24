@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-wide">
+  <h1>Comment Board — XSS Demo</h1>
+  <p class="subtitle">Logged in as <strong>{{ user.username }}</strong></p>
+
+  <!-- ── Status messages ────────────────────────────────────── -->
+  {% if blocked %}
+    <div class="alert alert-success">
+      🛡️ XSS payload detected and blocked. Comment was not stored.
+    </div>
+  {% endif %}
+
+  <!-- ── Submit form ────────────────────────────────────────── -->
+  <div class="card">
+    <h2>Post a Comment</h2>
+    <form method="POST" action="/comments">
+      <div class="form-group">
+        <textarea name="content" rows="3"
+                  placeholder="Type anything... try &lt;script&gt;alert('XSS!')&lt;/script&gt;"
+                  required></textarea>
+      </div>
+      <button type="submit" class="btn btn-primary">Post Comment</button>
+    </form>
+  </div>
+
+  <!-- ── Attack cheat-sheet ─────────────────────────────────── -->
+  <div class="hint-box">
+    <h3>🎯 XSS Payloads to Try</h3>
+    {% if mode in ['vulnerable', 'partial'] %}
+      <div class="hint-vuln">
+        {% if mode == 'partial' %}
+          <p><strong>Partial mode note:</strong> SQLi is fixed on login, but XSS is
+             <em>still open</em> — demonstrating that fixing one vulnerability class
+             doesn't make the app safe. Comments are still rendered with <code>| safe</code>.</p>
+        {% else %}
+          <p>The template renders comments with <code>| safe</code> — Jinja2's way of
+             skipping HTML escaping. Your script tags will execute.</p>
+        {% endif %}
+        <p><strong>Basic alert:</strong></p>
+        <div class="payload-row">
+          <code>&lt;script&gt;alert('XSS!')&lt;/script&gt;</code>
+          <button class="copy-btn" data-copy="<script>alert('XSS!')</script>">Copy</button>
+        </div>
+        <p><strong>Session cookie theft simulation:</strong></p>
+        <div class="payload-row">
+          <code>&lt;script&gt;alert('Cookie: ' + document.cookie)&lt;/script&gt;</code>
+          <button class="copy-btn" data-copy="<script>alert('Cookie: ' + document.cookie)</script>">Copy</button>
+        </div>
+        <p><strong>Image onerror injection:</strong></p>
+        <div class="payload-row">
+          <code>&lt;img src=x onerror="alert('img XSS')"&gt;</code>
+          <button class="copy-btn" data-copy="<img src=x onerror=&quot;alert('img XSS')&quot;>">Copy</button>
+        </div>
+      </div>
+    {% else %}
+      <div class="hint-secure">
+        <p>In Secure mode the template uses <code>{{ '{{' }} comment.content {{ '}}' }}</code>
+           without <code>| safe</code>. Jinja2 auto-escapes all HTML characters.</p>
+        <p><code>&lt;script&gt;</code> becomes <code>&amp;lt;script&amp;gt;</code> — rendered as
+           literal text, never executed.</p>
+        <p>Switch to <strong>Vulnerable mode</strong> to see script execution.</p>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- ── Comment list ───────────────────────────────────────── -->
+  <div class="card">
+    <h2>Comments</h2>
+
+    {% if comments %}
+      {% for c in comments %}
+        <div class="comment">
+          <div class="comment-meta">
+            <strong>{{ c.author }}</strong>
+            <span class="comment-time">{{ c.created_at }}</span>
+          </div>
+          <div class="comment-body">
+            {#
+              ════════════════════════════════════════════════════
+              THIS IS THE CORE OF THE XSS DEMO.
+
+              VULNERABLE MODE  → |safe skips Jinja2 auto-escaping.
+                                  <script> tags in `content` are
+                                  emitted raw into the HTML and the
+                                  browser executes them.
+
+              SECURE MODE      → no |safe filter.
+                                  Jinja2 escapes <, >, &, ", '
+                                  so <script> becomes &lt;script&gt;
+                                  and the browser renders it as text.
+              ════════════════════════════════════════════════════
+            #}
+            {% if mode in ['vulnerable', 'partial'] %}
+              {{ c.content | safe }}
+            {% else %}
+              {{ c.content }}
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p class="empty-state">No comments yet. Be the first!</p>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}

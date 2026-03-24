@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-center">
+  <div class="card login-card">
+    <h1>Login</h1>
+
+    <!-- ── Error / info messages ─────────────────────────────── -->
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    {% if attack_hint %}
+      <div class="alert alert-success">🛡️ {{ attack_hint }}</div>
+    {% endif %}
+
+    <!-- ── Login form ─────────────────────────────────────────── -->
+    <form method="POST" action="/login" autocomplete="off">
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username"
+               placeholder="e.g. admin" required />
+      </div>
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password"
+               placeholder="password" required />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Login</button>
+    </form>
+
+    <!-- ── Attack cheat-sheet (educational) ──────────────────── -->
+    <div class="hint-box">
+      <h3>🎯 Try These Attacks</h3>
+
+      {% if mode == 'vulnerable' %}
+        <div class="hint-vuln">
+          <p><strong>SQL Injection — bypass login entirely:</strong></p>
+          <div class="payload-row">
+            <code>' OR '1'='1' --</code>
+            <button class="copy-btn" data-copy="' OR '1'='1' --">Copy</button>
+          </div>
+          <p>Paste into the <em>Username</em> field, type anything as the password.</p>
+          <p>The raw SQL becomes:<br/>
+            <code>WHERE username='' OR '1'='1' --' AND password_plain='...'</code>
+          </p>
+          <p>The <code>OR '1'='1'</code> is always TRUE, so the whole WHERE is TRUE for every row.
+             The <code>--</code> comments out the password check.</p>
+          <br/>
+          <p><strong>Also try — log in as admin with no password:</strong></p>
+          <div class="payload-row">
+            <code>admin'--</code>
+            <button class="copy-btn" data-copy="admin'--">Copy</button>
+          </div>
+        </div>
+      {% else %}
+        <div class="hint-secure">
+          <p>Switch to <strong>Vulnerable mode</strong> to try SQL injection attacks.</p>
+          <p>In Secure mode, parameterized queries make injection impossible.
+             Trying <code>' OR '1'='1' --</code> just fails to find a user with that literal username.</p>
+          <p>After {{ max_attempts }} failed attempts from the same IP, logins are locked for {{ lockout_secs }}s.</p>
+        </div>
+      {% endif %}
+
+      <p class="hint-creds"><strong>Valid credentials:</strong>
+        admin / password123 &nbsp;·&nbsp; alice / alice2024 &nbsp;·&nbsp; bob / letmein
+      </p>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
